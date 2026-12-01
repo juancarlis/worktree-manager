@@ -178,3 +178,40 @@ def create_pull_request(
     target.parent.mkdir(parents=True, exist_ok=True)
     git.add_worktree(repo.primary, target, branch, base=sha)
     return PullRequestCreation(number, remote, branch, target, sha)
+
+
+@dataclass(frozen=True, slots=True)
+class ListedWorktree:
+    worktree: git.Worktree
+    status: git.CheckoutStatus
+
+
+@dataclass(frozen=True, slots=True)
+class ListedRepository:
+    repository: git.Repository
+    worktrees: tuple[ListedWorktree, ...]
+
+
+def inspect_repositories(
+    repositories: tuple[git.Repository, ...],
+) -> tuple[ListedRepository, ...]:
+    return tuple(
+        ListedRepository(
+            repo,
+            tuple(
+                ListedWorktree(tree, git.worktree_status(repo, tree))
+                for tree in repo.worktrees
+            ),
+        )
+        for repo in repositories
+    )
+
+
+def inspect_current(directory: Path) -> tuple[ListedRepository, ...]:
+    return inspect_repositories((git.repository_at(directory),))
+
+
+def inspect_all(settings: Settings) -> tuple[ListedRepository, ...]:
+    return inspect_repositories(
+        git.discover_repositories(settings.code_dir, settings.worktrees_dir)
+    )

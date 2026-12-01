@@ -2,7 +2,7 @@
 
 `wt` is a command-line tool in development for managing Git worktrees across local projects. The goal is to keep primary checkouts stable and use separate checkouts for features and pull request reviews.
 
-**Available now:** `wt new` creates a worktree for a new or existing local branch, and `wt pr` creates a worktree for a GitHub pull request head. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
+**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, and `wt ls [--all]` lists registered worktrees and their local status. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
 
 ## Requirements
 
@@ -49,8 +49,11 @@ uv run wt new feature/example
 uv run wt new fix/example --base origin/main
 uv run wt pr 382
 uv run wt pr 382 --remote upstream
+uv run wt ls
+uv run wt ls --all
 uv run wt new --help
 uv run wt pr --help
+uv run wt ls --help
 ```
 
 If you're invoking the development CLI from a different project, point uv at this source project with `uv run --project /path/to/worktree-manager wt new feature/example`; Git discovery uses the shell's current directory.
@@ -61,12 +64,12 @@ If you're invoking the development CLI from a different project, point uv at thi
 
 Fetched PR commits are retained under `refs/wt/pr/<hex-encoded-remote-name>/<number>`. Encoding the complete remote name keeps namespaces distinct without placing remote-name punctuation in a ref path. A successful retry replaces that private ref; failed fetches are never satisfied from an older value. These private refs share the repository and remain until removed manually or by a future lifecycle command.
 
+`wt ls` lists the current repository from its primary checkout, any linked worktree, or a subdirectory. `wt ls --all` ignores the current directory and lists every project discovered directly under `WT_CODE_DIR`, including projects without linked worktrees and worktrees registered outside the managed directory. Listing is read-only and never consults the network. It reports branches or detached commit IDs, primary versus linked checkouts, paths, dirty state, and special `locked`, `prunable`, `missing`, or `unknown` states. `unknown` means status could not be verified and must not be treated as clean. A `clean` result only describes observable local file status: it does not mean a worktree is safe to delete or that its commits are published.
+
 ### Planned commands
 
 | Command | Purpose |
 | --- | --- |
-| `wt ls` | List current repository worktrees |
-| `wt ls --all` | List all discovered projects |
 | `wt cd --all` | Navigate interactively |
 | `wt rm` | Remove a selected linked worktree safely |
 

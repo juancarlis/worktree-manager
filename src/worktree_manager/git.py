@@ -1,6 +1,7 @@
 """Git subprocesses and registered worktree inventory."""
 
 import os
+import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -352,3 +353,44 @@ def add_worktree(
             str(target),
             base,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class CheckoutStatus:
+    state: str
+
+
+def worktree_status(repo: Repository, tree: Worktree) -> CheckoutStatus:
+    """Inspect a registered checkout without refreshing or writing its index."""
+    try:
+        metadata = tree.path.stat()
+    except FileNotFoundError:
+        return CheckoutStatus("missing")
+    except OSError:
+        return CheckoutStatus("unknown")
+    if not stat.S_ISDIR(metadata.st_mode):
+        return CheckoutStatus("unknown")
+
+    try:
+        # A stale registered path may now redirect to another checkout of this repo.
+        if tree.path.resolve(strict=True) != tree.path:
+            return CheckoutStatus("unknown")
+        checkout = _git_path(tree.path, "--show-toplevel")
+        common_dir = _git_path(tree.path, "--git-common-dir")
+    except (GitError, OSError):
+        return CheckoutStatus("unknown")
+    if checkout != tree.path or common_dir != repo.common_dir:
+        return CheckoutStatus("unknown")
+
+    try:
+        output = _git(
+            tree.path,
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+        )
+    except GitError:
+        return CheckoutStatus("unknown")
+    return CheckoutStatus("dirty" if output else "clean")

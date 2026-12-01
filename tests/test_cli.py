@@ -13,6 +13,10 @@ def test_help_aliases(args: list[str]) -> None:
     assert "Manage Git worktrees across local projects." in result.stdout
     assert "Create a worktree for a new or existing local branch." in result.stdout
     assert "Create a worktree for a GitHub pull request." in result.stdout
+    assert (
+        "List worktrees for the current or all discovered repositories."
+        in result.stdout
+    )
     assert result.stderr == ""
 
 
@@ -31,4 +35,19 @@ def test_pr_help_documents_remote() -> None:
     assert "Usage: wt pr [OPTIONS] NUMBER" in result.stdout
     assert "--remote NAME" in result.stdout
     assert "Configured remote containing GitHub pull-request refs." in result.stdout
+    assert result.stderr == ""
+
+
+def test_ls_help_documents_global_scope() -> None:
+    result = CliRunner().invoke(main, ["ls", "--help"])
+    assert result.exit_code == 0
+    assert result.stdout == (
+        "Usage: wt ls [OPTIONS]\n"
+        "\n"
+        "  List worktrees for the current or all discovered repositories.\n"
+        "\n"
+        "Options:\n"
+        "  --all   Ignore the current directory and list all discovered projects.\n"
+        "  --help  Show this message and exit.\n"
+    )
     assert result.stderr == ""

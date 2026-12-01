@@ -74,3 +74,60 @@ def pr(number: int, remote: str) -> None:
     click.echo(f"Branch: {result.branch}")
     click.echo(f"PR: {result.remote}#{result.number} ({result.sha})")
     click.echo(f"Path: {result.path}")
+
+
+def _show_listing(repositories: tuple[worktrees.ListedRepository, ...]) -> None:
+    linked_count = 0
+    dirty_count = 0
+    for listed_repo in repositories:
+        click.echo(f"project={listed_repo.repository.name}")
+        for listed in listed_repo.worktrees:
+            tree = listed.worktree
+            status = [listed.status.state]
+            if tree.locked:
+                status.append("locked")
+            if tree.prunable:
+                status.append("prunable")
+            if listed.status.state == "dirty":
+                dirty_count += 1
+            if not tree.primary:
+                linked_count += 1
+            reference = (
+                f"branch={tree.branch}"
+                if tree.branch is not None
+                else f"detached={tree.head}"
+            )
+            checkout = "primary" if tree.primary else "linked"
+            click.echo(
+                f"  {reference} | checkout={checkout} | "
+                f"status={','.join(status)} | path={tree.path}"
+            )
+    click.echo(
+        f"{len(repositories)} repositories | {linked_count} linked worktrees | "
+        f"{dirty_count} dirty"
+    )
+
+
+@main.command("ls")
+@click.option(
+    "--all",
+    "all_projects",
+    is_flag=True,
+    help="Ignore the current directory and list all discovered projects.",
+)
+def list_worktrees(all_projects: bool) -> None:
+    """List worktrees for the current or all discovered repositories."""
+    try:
+        if all_projects:
+            try:
+                settings = Settings.from_env()
+            except (OSError, RuntimeError) as exc:
+                raise click.ClickException(
+                    f"Cannot resolve worktree settings: {exc}"
+                ) from exc
+            repositories = worktrees.inspect_all(settings)
+        else:
+            repositories = worktrees.inspect_current(Path.cwd())
+    except (git.GitError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    _show_listing(repositories)
