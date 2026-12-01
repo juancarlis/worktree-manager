@@ -48,3 +48,29 @@ def new(branch: str, base: str | None) -> None:
         label = ", local" if result.base.local else ""
         click.echo(f"Base: {result.base.reference} ({result.base.sha}{label})")
     click.echo(f"Path: {result.path}")
+
+
+@main.command("pr")
+@click.argument("number", type=click.IntRange(min=1))
+@click.option(
+    "--remote",
+    default="origin",
+    show_default=True,
+    metavar="NAME",
+    help="Configured remote containing GitHub pull-request refs.",
+)
+def pr(number: int, remote: str) -> None:
+    """Create a worktree for a GitHub pull request."""
+    try:
+        settings = Settings.from_env()
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Cannot resolve worktree settings: {exc}") from exc
+    try:
+        result = worktrees.create_pull_request(
+            Path.cwd(), settings, number, remote=remote
+        )
+    except (git.GitError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Branch: {result.branch}")
+    click.echo(f"PR: {result.remote}#{result.number} ({result.sha})")
+    click.echo(f"Path: {result.path}")

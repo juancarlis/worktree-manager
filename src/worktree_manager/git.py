@@ -174,6 +174,54 @@ def branch_exists(directory: Path, ref: str) -> bool:
     return os.fsencode(ref) in output.split(b"\n")
 
 
+def require_remote(directory: Path, remote: str) -> None:
+    remotes = _git(directory, "remote").split(b"\n")
+    if not remote or os.fsencode(remote) not in remotes:
+        raise GitError(f"Remote {remote!r} is not configured.")
+
+
+def _pr_ref(remote: str, number: int) -> str:
+    # Hex encoding is reversible and collision-free for distinct configured names,
+    # while keeping arbitrary valid remote names out of Git ref path syntax.
+    encoded_remote = os.fsencode(remote).hex()
+    return f"refs/wt/pr/{encoded_remote}/{number}"
+
+
+def fetch_pr_head(directory: Path, remote: str, number: int) -> str:
+    source = f"refs/pull/{number}/head"
+    destination = _pr_ref(remote, number)
+    output = _git(
+        directory,
+        "fetch",
+        "--porcelain",
+        "--verbose",
+        "--no-tags",
+        "--no-prune",
+        "--no-prune-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--refmap=",
+        "--",
+        remote,
+        f"+{source}:{destination}",
+    )
+    expected = os.fsencode(destination)
+    for line in output.splitlines():
+        if len(line) < 3 or line[1:2] != b" ":
+            continue
+        status = line[:1]
+        fields = line[2:].split(maxsplit=2)
+        if len(fields) != 3 or fields[2] != expected:
+            continue
+        if status not in {b" ", b"+", b"*", b"="}:
+            raise GitError(
+                f"Git did not fetch pull request {number} into {destination}."
+            )
+        sha = fields[1].decode("ascii")
+        return resolve_base(directory, sha)
+    raise GitError(f"Git did not report the fetched commit for pull request {number}.")
+
+
 def branch_upstream(directory: Path, branch: str) -> RemoteRef | None:
     ref = f"refs/heads/{branch}"
     output = _git(

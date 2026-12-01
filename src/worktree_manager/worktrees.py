@@ -23,6 +23,15 @@ class Creation:
     base: Base | None
 
 
+@dataclass(frozen=True, slots=True)
+class PullRequestCreation:
+    number: int
+    remote: str
+    branch: str
+    path: Path
+    sha: str
+
+
 def _base(repo: git.Repository, reference: str | None) -> Base:
     primary = repo.primary
     explicit = reference is not None
@@ -132,3 +141,40 @@ def create(
         repo.primary, target, branch, base=effective.sha if effective else None
     )
     return Creation(branch, target, effective)
+
+
+def create_pull_request(
+    directory: Path, settings: Settings, number: int, *, remote: str
+) -> PullRequestCreation:
+    git.require_path_context()
+    repo = git.repository_at(directory)
+    if repo.primary.parent != settings.code_dir:
+        raise git.GitError(
+            f"Primary checkout must be a direct child of {settings.code_dir}: {repo.primary}"
+        )
+    branch = f"review/pr-{number}"
+    branch_ref = f"refs/heads/{branch}"
+    git.validate_branch(repo.primary, branch)
+    for tree in repo.worktrees:
+        if tree.branch == branch:
+            raise git.GitError(
+                f"Branch {branch!r} is already checked out at {tree.path}; "
+                "existing PR reviews are not refreshed."
+            )
+    if git.branch_exists(repo.primary, branch_ref):
+        raise git.GitError(
+            f"Branch {branch!r} already exists; use 'wt new {branch}' if its "
+            "checkout was removed."
+        )
+    target = _target(repo, settings, f"pr-{number}")
+    git.require_remote(repo.primary, remote)
+    sha = git.fetch_pr_head(repo.primary, remote, number)
+    if git.branch_exists(repo.primary, branch_ref):
+        raise git.GitError(
+            f"Branch {branch!r} was created while the pull request was fetched; "
+            f"use 'wt new {branch}' if its checkout was removed."
+        )
+    _check_destination(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    git.add_worktree(repo.primary, target, branch, base=sha)
+    return PullRequestCreation(number, remote, branch, target, sha)

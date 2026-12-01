@@ -2,7 +2,7 @@
 
 `wt` is a command-line tool in development for managing Git worktrees across local projects. The goal is to keep primary checkouts stable and use separate checkouts for features and pull request reviews.
 
-**Available now:** `wt new` creates a worktree for a new or existing local branch. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
+**Available now:** `wt new` creates a worktree for a new or existing local branch, and `wt pr` creates a worktree for a GitHub pull request head. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
 
 ## Requirements
 
@@ -47,18 +47,24 @@ Run these from the primary checkout, a linked worktree, or a subdirectory of eit
 ```bash
 uv run wt new feature/example
 uv run wt new fix/example --base origin/main
+uv run wt pr 382
+uv run wt pr 382 --remote upstream
 uv run wt new --help
+uv run wt pr --help
 ```
 
 If you're invoking the development CLI from a different project, point uv at this source project with `uv run --project /path/to/worktree-manager wt new feature/example`; Git discovery uses the shell's current directory.
 
 `wt new` prints the branch, effective base and commit ID for new branches, and the new path. It doesn't switch directories, change the primary checkout, or set an upstream for a new branch. It reuses an existing local branch without resetting it; omit `--base` to reuse a branch. If the branch is already checked out, the command shows that path instead.
 
+`wt pr <number>` fetches `refs/pull/<number>/head` from the configured remote named by `--remote` (default: `origin`), then creates branch `review/pr-<number>` at `<worktrees-dir>/<repository>/pr-<number>`. The remote option is a configured Git remote name, not a URL or path. The review branch has no upstream, and the merge ref is not used. Existing review branches or destinations are rejected before fetching; PR review refresh is intentionally outside the MVP. If a review checkout was removed but its branch remains, reuse it with `wt new review/pr-<number>`.
+
+Fetched PR commits are retained under `refs/wt/pr/<hex-encoded-remote-name>/<number>`. Encoding the complete remote name keeps namespaces distinct without placing remote-name punctuation in a ref path. A successful retry replaces that private ref; failed fetches are never satisfied from an older value. These private refs share the repository and remain until removed manually or by a future lifecycle command.
+
 ### Planned commands
 
 | Command | Purpose |
 | --- | --- |
-| `wt pr 382` | Create a GitHub PR review worktree |
 | `wt ls` | List current repository worktrees |
 | `wt ls --all` | List all discovered projects |
 | `wt cd --all` | Navigate interactively |
