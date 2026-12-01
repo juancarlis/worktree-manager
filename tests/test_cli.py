@@ -11,5 +11,14 @@ def test_help_aliases(args: list[str]) -> None:
     assert result.exit_code == 0
     assert result.stdout == runner.invoke(main, ["--help"]).stdout
     assert "Manage Git worktrees across local projects." in result.stdout
-    assert "MVP commands are not available yet." in result.stdout
+    assert "Create a worktree for a new or existing local branch." in result.stdout
+    assert result.stderr == ""
+
+
+def test_new_help_documents_base() -> None:
+    result = CliRunner().invoke(main, ["new", "--help"])
+    assert result.exit_code == 0
+    assert "Usage: wt new [OPTIONS] BRANCH" in result.stdout
+    assert "--base REF" in result.stdout
+    assert "Start a new branch at this ref" in result.stdout
     assert result.stderr == ""

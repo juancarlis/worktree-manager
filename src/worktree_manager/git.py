@@ -1,4 +1,4 @@
-"""Read-only inventory backed by Git's registered worktrees."""
+"""Git subprocesses and registered worktree inventory."""
 
 import os
 import subprocess
@@ -7,7 +7,22 @@ from pathlib import Path
 
 
 class GitError(RuntimeError):
-    """Git could not provide a repository inventory."""
+    """A Git operation failed."""
+
+
+class InvalidBranch(GitError):
+    """The requested value is not a literal Git branch name."""
+
+
+class InvalidBase(GitError):
+    """The explicit base does not resolve to a commit."""
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteRef:
+    tracking: str
+    remote: str
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,3 +136,171 @@ def discover_repositories(
         if repo.primary == checkout:
             repositories[repo.common_dir] = repo
     return tuple(sorted(repositories.values(), key=lambda repo: repo.name))
+
+
+def require_path_context() -> None:
+    overrides = os.environ.keys() & {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_NAMESPACE",
+        "GIT_QUARANTINE_PATH",
+        "GIT_SHALLOW_FILE",
+    }
+    if overrides:
+        names = ", ".join(sorted(overrides))
+        raise GitError(
+            f"Unset Git checkout overrides before creating a worktree: {names}."
+        )
+
+
+def validate_branch(directory: Path, branch: str) -> None:
+    error = InvalidBranch(f"Invalid branch name: {branch!r}.")
+    try:
+        checked = _git(directory, "check-ref-format", "--branch", branch)
+    except GitError as exc:
+        raise error from exc
+    # Git can expand @{-1} into the previous checkout; require a literal name.
+    if checked != os.fsencode(branch) + b"\n":
+        raise error
+
+
+def branch_exists(directory: Path, ref: str) -> bool:
+    output = _git(directory, "for-each-ref", "--format=%(refname)", "--", ref)
+    return os.fsencode(ref) in output.split(b"\n")
+
+
+def branch_upstream(directory: Path, branch: str) -> RemoteRef | None:
+    ref = f"refs/heads/{branch}"
+    output = _git(
+        directory,
+        "for-each-ref",
+        "--format=%(refname)%09%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)",
+        "--",
+        ref,
+    )
+    for line in os.fsdecode(output).split("\n"):
+        name, _, fields = line.partition("\t")
+        if name == ref:
+            tracking, remote, source = fields.split("\t")
+            if tracking and remote:
+                return RemoteRef(tracking, remote, source)
+            break
+    configured = _git(
+        directory,
+        "config",
+        "--null",
+        "--default",
+        "",
+        "--get",
+        f"branch.{branch}.merge",
+    )
+    if configured != b"\0":
+        raise GitError(f"Cannot resolve the configured upstream for branch {branch!r}.")
+    return None
+
+
+def remote_base(directory: Path, reference: str) -> RemoteRef | None:
+    remote_namespace = "refs/remotes/"
+    if reference.startswith("refs/") and not reference.startswith(remote_namespace):
+        return None
+
+    if reference.startswith(remote_namespace):
+        candidates = (reference,)
+    else:
+        # Match Git's priority for ambiguous short refs, including a remote HEAD alias.
+        candidates = (
+            f"refs/{reference}",
+            f"refs/tags/{reference}",
+            f"refs/heads/{reference}",
+            f"{remote_namespace}{reference}",
+            f"{remote_namespace}{reference}/HEAD",
+        )
+    output = _git(
+        directory, "for-each-ref", "--format=%(refname)%09%(symref)", "--", *candidates
+    )
+    refs = dict(line.split("\t", 1) for line in os.fsdecode(output).split("\n") if line)
+    existing = next((candidate for candidate in candidates if candidate in refs), None)
+    if existing and not existing.startswith(remote_namespace):
+        return None
+    tracking = existing or (
+        reference
+        if reference.startswith(remote_namespace)
+        else f"{remote_namespace}{reference}"
+    )
+    tracking = refs.get(tracking) or tracking
+    remotes = os.fsdecode(_git(directory, "remote")).split("\n")
+    for remote in sorted(filter(None, remotes), key=len, reverse=True):
+        prefix = f"{remote_namespace}{remote}/"
+        if tracking.startswith(prefix) and tracking != prefix:
+            return RemoteRef(
+                tracking, remote, f"refs/heads/{tracking.removeprefix(prefix)}"
+            )
+    if existing or reference.startswith(remote_namespace):
+        raise GitError(f"No configured remote for base reference {reference!r}.")
+    return None
+
+
+def fetch_base(directory: Path, base: RemoteRef) -> None:
+    if not base.tracking.startswith("refs/remotes/") or not base.source.startswith(
+        "refs/heads/"
+    ):
+        raise GitError(
+            f"Cannot safely fetch upstream {base.tracking!r}; pass --base explicitly."
+        )
+    # Fetch the specific remote branch, so a stale tracking ref cannot hide a deleted
+    # upstream. Do not honor ref mappings or pruning that can update unrelated refs.
+    _git(
+        directory,
+        "fetch",
+        "--no-tags",
+        "--no-prune",
+        "--no-prune-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--refmap=",
+        "--",
+        base.remote,
+        f"+{base.source}:{base.tracking}",
+    )
+
+
+def resolve_base(directory: Path, reference: str, *, explicit: bool = False) -> str:
+    try:
+        output = _git(
+            directory,
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            f"{reference}^{{commit}}",
+        )
+    except GitError as exc:
+        if explicit:
+            raise InvalidBase(f"Cannot resolve {reference!r} to a commit.") from exc
+        raise GitError(f"Cannot resolve base {reference!r}: {exc}") from exc
+    return output.decode("ascii").removesuffix("\n")
+
+
+def add_worktree(
+    directory: Path, target: Path, branch: str, *, base: str | None
+) -> None:
+    if base is None:
+        _git(
+            directory, "worktree", "add", "--no-guess-remote", "--", str(target), branch
+        )
+    else:
+        _git(
+            directory,
+            "worktree",
+            "add",
+            "--no-track",
+            "-b",
+            branch,
+            "--",
+            str(target),
+            base,
+        )
