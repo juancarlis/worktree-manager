@@ -32,7 +32,9 @@ def _escape_display(value: str) -> bytes:
     return os.fsencode("".join(escaped))
 
 
-def choose[Value](choices: tuple[Choice[Value], ...]) -> Value | None:
+def choose[Value](
+    choices: tuple[Choice[Value], ...], *, command: str = "cd"
+) -> Value | None:
     """Return the value of the one exact record selected by fzf."""
     records: dict[bytes, Value] = {}
     for index, choice in enumerate(choices):
@@ -52,7 +54,7 @@ def choose[Value](choices: tuple[Choice[Value], ...]) -> Value | None:
                 "--no-multi",
                 "--delimiter=\t",
                 "--with-nth=2..",
-                "--prompt=wt cd> ",
+                f"--prompt=wt {command}> ",
             ],
             input=b"\0".join(records) + b"\0",
             # fzf draws its interactive interface on stderr. Capture only its result.
@@ -61,7 +63,7 @@ def choose[Value](choices: tuple[Choice[Value], ...]) -> Value | None:
             env=environment,
         )
     except FileNotFoundError as exc:
-        raise SelectionError("fzf is required for 'wt cd'.") from exc
+        raise SelectionError(f"fzf is required for 'wt {command}'.") from exc
     except OSError as exc:
         raise SelectionError(f"Cannot run fzf: {exc.strerror}.") from exc
 

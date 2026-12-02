@@ -1,8 +1,9 @@
+import sys
 from pathlib import Path
 
 import click
 
-from . import git, navigation, selection, worktrees
+from . import git, navigation, removal, selection, worktrees
 from .settings import Settings
 
 
@@ -155,3 +156,60 @@ def change_directory(all_projects: bool) -> None:
     if path is None:
         raise click.exceptions.Exit(1)
     click.echo(str(path))
+
+
+def _stdin_is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _confirm_removal() -> bool:
+    return click.confirm("Remove this worktree?", default=False, err=True)
+
+
+def _show_removal_plan(plan: removal.Plan) -> None:
+    click.echo(f"Path: {plan.path}", err=True)
+    click.echo(f"Branch: {plan.branch}", err=True)
+    click.echo(f"Local state: {plan.local_state}", err=True)
+    click.echo("Warnings:", err=True)
+    for warning in plan.warnings:
+        click.echo(f"  - {warning}", err=True)
+
+
+@main.command("rm")
+@click.argument("path", required=False, type=click.Path(path_type=Path))
+@click.option(
+    "--all",
+    "all_projects",
+    is_flag=True,
+    help="Ignore the current directory and select from all discovered projects.",
+)
+def remove_worktree(path: Path | None, all_projects: bool) -> None:
+    """Remove a linked worktree after safety checks and confirmation.
+
+    Without PATH, select a linked worktree with fzf. Git preserves the local
+    branch.
+    """
+    if path is None and not _stdin_is_tty():
+        raise click.ClickException("Refusing removal without an interactive TTY.")
+    try:
+        git.require_removal_context()
+        plan = removal.prepare(Path.cwd(), path, all_projects=all_projects)
+    except (git.GitError, removal.RemovalError, selection.SelectionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Cannot resolve worktree settings: {exc}") from exc
+    if plan is None:
+        return
+
+    _show_removal_plan(plan)
+    if not _stdin_is_tty():
+        raise click.ClickException("Refusing removal without an interactive TTY.")
+    if not _confirm_removal():
+        click.echo("Aborted; worktree was not removed.", err=True)
+        raise click.exceptions.Exit(1)
+
+    try:
+        removal.execute(plan, Path.cwd(), all_projects=all_projects)
+    except (git.GitError, OSError, removal.RemovalError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Removed worktree: {plan.path}")

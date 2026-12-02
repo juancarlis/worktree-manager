@@ -159,6 +159,26 @@ def require_path_context() -> None:
         )
 
 
+def require_removal_context() -> None:
+    overrides = os.environ.keys() & {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_NAMESPACE",
+        "GIT_QUARANTINE_PATH",
+        "GIT_SHALLOW_FILE",
+    }
+    if overrides:
+        names = ", ".join(sorted(overrides))
+        raise GitError(
+            f"Unset Git checkout overrides before removing a worktree: {names}."
+        )
+
+
 def validate_branch(directory: Path, branch: str) -> None:
     error = InvalidBranch(f"Invalid branch name: {branch!r}.")
     try:
@@ -353,6 +373,61 @@ def add_worktree(
             str(target),
             base,
         )
+
+
+def has_unverifiable_index_entries(directory: Path) -> bool:
+    # Git's status can omit changes to assume-unchanged and skip-worktree entries.
+    output = _git(directory, "ls-files", "--cached", "-v", "-z")
+    return any(
+        entry[:1] == b"S" or entry[:1].islower() for entry in output.split(b"\0")
+    )
+
+
+def removal_has_changes(directory: Path) -> bool:
+    output = _git(
+        directory,
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    )
+    return bool(output)
+
+
+def has_ignored_files(directory: Path) -> bool:
+    output = _git(
+        directory,
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+    )
+    return bool(output)
+
+
+def ahead_behind(directory: Path, upstream: str) -> tuple[int, int]:
+    output = _git(
+        directory,
+        "rev-list",
+        "--left-right",
+        "--count",
+        f"HEAD...{upstream}",
+        "--",
+    )
+    fields = output.split()
+    if len(fields) != 2:
+        raise GitError("Git returned an invalid ahead/behind count.")
+    try:
+        return int(fields[0]), int(fields[1])
+    except ValueError as exc:
+        raise GitError("Git returned an invalid ahead/behind count.") from exc
+
+
+def remove_worktree(directory: Path, target: Path) -> None:
+    _git(directory, "worktree", "remove", "--", str(target))
 
 
 @dataclass(frozen=True, slots=True)

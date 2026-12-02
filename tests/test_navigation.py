@@ -194,6 +194,7 @@ def test_cd_scopes_to_current_repository_from_primary_linked_and_subdirectories(
         assert result.stdout == f"{linked}\n"
         assert result.stderr == ""
         records = capture.read_bytes()
+        assert b"--prompt=wt cd> \n" in records
         assert b"--read0\n" in records
         assert b"--print0\n" in records
         assert os.fsencode(str(primary)) in records

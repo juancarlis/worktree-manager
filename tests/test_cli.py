@@ -18,6 +18,10 @@ def test_help_aliases(args: list[str]) -> None:
         in result.stdout
     )
     assert "Select a worktree and print its path for shell navigation." in result.stdout
+    assert (
+        "Remove a linked worktree after safety checks and confirmation."
+        in result.stdout
+    )
     assert result.stderr == ""
 
 
@@ -64,6 +68,24 @@ def test_cd_help_documents_global_scope_and_stdout_contract() -> None:
         "\n"
         "  The Python command cannot change its parent shell; source shell/wt.zsh to make\n"
         "  the public wt function change directory after a successful selection.\n"
+        "\n"
+        "Options:\n"
+        "  --all   Ignore the current directory and select from all discovered projects.\n"
+        "  --help  Show this message and exit.\n"
+    )
+    assert result.stderr == ""
+
+
+def test_rm_help_documents_path_scope_and_confirmation() -> None:
+    result = CliRunner().invoke(main, ["rm", "--help"])
+    assert result.exit_code == 0
+    assert result.stdout == (
+        "Usage: wt rm [OPTIONS] [PATH]\n"
+        "\n"
+        "  Remove a linked worktree after safety checks and confirmation.\n"
+        "\n"
+        "  Without PATH, select a linked worktree with fzf. Git preserves the local\n"
+        "  branch.\n"
         "\n"
         "Options:\n"
         "  --all   Ignore the current directory and select from all discovered projects.\n"

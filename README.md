@@ -2,7 +2,7 @@
 
 `wt` is a command-line tool in development for managing Git worktrees across local projects. The goal is to keep primary checkouts stable and use separate checkouts for features and pull request reviews.
 
-**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, `wt ls [--all]` lists registered worktrees and their local status, and `wt cd [--all]` selects a checkout for shell navigation. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
+**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, `wt ls [--all]` lists registered worktrees and their local status, `wt cd [--all]` selects a checkout for shell navigation, and `wt rm [<path>] [--all]` safely removes a linked worktree while preserving its branch. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
 
 ## Requirements
 
@@ -63,10 +63,13 @@ uv run wt pr 382
 uv run wt pr 382 --remote upstream
 uv run wt ls
 uv run wt ls --all
+uv run wt rm /absolute/path/to/a/linked-worktree
+uv run wt rm --all
 uv run wt cd --help
 uv run wt new --help
 uv run wt pr --help
 uv run wt ls --help
+uv run wt rm --help
 
 # After putting the development `wt` executable on PATH and sourcing shell/wt.zsh:
 wt cd
@@ -87,11 +90,11 @@ Fetched PR commits are retained under `refs/wt/pr/<hex-encoded-remote-name>/<num
 
 The external Python command reserves stdout for one selected absolute path plus a newline. It cannot change its parent process. After `shell/wt.zsh` is sourced, the public Zsh `wt` function delegates through `command wt`, validates the returned directory, and uses `builtin cd -- "$target"` without `eval`. All commands other than an actual `wt cd` selection are delegated directly, including `wt cd --help`.
 
-### Planned commands
+`wt rm [<path>] [--all]` removes only an exact registered linked-worktree root. Without a path it uses the same current-repository versus global scope as `wt cd`, but offers linked worktrees only. `--all` forces global discovery. Cancelling `fzf` makes no changes. The primary checkout, the worktree containing the actual current directory, locked, prunable, missing or inaccessible entries, dirty worktrees, every worktree containing ignored files, and every detached-HEAD worktree are rejected. Entries marked `assume-unchanged` or `skip-worktree` also need manual inspection: Git status may hide local edits to those files. Stale, locked or inaccessible registrations require manual Git inspection rather than automatic pruning or forced deletion.
 
-| Command | Purpose |
-| --- | --- |
-| `wt rm` | Remove a selected linked worktree safely |
+Before confirmation, the command prints the absolute path, branch, verified local state, and warnings based only on local tracking references. Ahead, divergent, missing-upstream and uncheckable states are called out; the command never contacts a remote and never claims publication was verified. Interactive selection and removal require a TTY, and confirmation defaults to No. A negative answer, missing TTY, failed check or cancelled selection leaves directories, registrations and refs unchanged.
+
+After confirmation, `wt rm` re-reads the scoped Git registry and rechecks identity, branch, HEAD, path, local changes, ignored files and publication warnings. If a relevant fact changed, it refuses removal. It then runs `git worktree remove -- <path>` without `--force`; Git performs the deletion and remains the final safety check. The local branch is preserved: `wt rm` never deletes branches, prunes registrations, recursively deletes directories, edits configuration or cleans refs. Concurrent changes can still occur after the final checks begin, so this reduces risk but cannot make filesystem deletion atomic with every external process.
 
 ## Configuration
 
@@ -101,4 +104,4 @@ Managed creation requires the primary checkout to be a direct child of `WT_CODE_
 
 New branches default to the primary checkout's upstream, even when `wt new` runs from a linked worktree. Without an upstream, the primary branch is used locally. If the primary checkout is detached, pass an explicit `--base <ref>`. Local branches, tags and commit IDs are resolved locally. A remote base fetches the selected branch before use; if that fetch fails, the command does not use a stale tracking ref. Remote bases use the standard `refs/remotes/` tracking namespace.
 
-Planned removal will preserve branches and refuse unsafe operations. Worktrees share Git objects, refs, configuration and stash; external services, ports and caches are not automatically isolated. Tests must use temporary repositories rather than real work projects.
+Removal preserves branches and refuses unsafe operations as described above. Worktrees share Git objects, refs, configuration and stash; external services, ports and caches are not automatically isolated. Tests must use temporary repositories rather than real work projects.
