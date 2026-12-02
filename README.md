@@ -2,7 +2,7 @@
 
 `wt` is a command-line tool in development for managing Git worktrees across local projects. The goal is to keep primary checkouts stable and use separate checkouts for features and pull request reviews.
 
-**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, and `wt ls [--all]` lists registered worktrees and their local status. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
+**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, `wt ls [--all]` lists registered worktrees and their local status, and `wt cd [--all]` selects a checkout for shell navigation. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
 
 ## Requirements
 
@@ -24,6 +24,18 @@ uv run ruff format --check .
 
 Tests use temporary Git repositories and do not need network access after dependency setup.
 
+To exercise real directory changes during development, put the development entry point on `PATH` and source the wrapper for the current Zsh session only:
+
+```zsh
+export UV_PROJECT_ENVIRONMENT="$(mktemp -d)/venv"
+uv sync --locked
+export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
+source "$PWD/shell/wt.zsh"
+wt cd --help
+```
+
+This does not edit `.zshrc` or any other dotfile. The environment and `source` command apply only to the current shell unless you choose to repeat them later.
+
 Use `uv add <package>` or `uv add --dev <package>` for dependencies. Commit `pyproject.toml`, `uv.lock` and `.python-version`, not `.venv`.
 
 The Git inventory is separate from Click. It uses the common Git directory to identify a repository and reads registered worktrees directly from Git, including entries outside the configured worktree directory. Global discovery scans direct children of the code directory, not nested repositories.
@@ -36,7 +48,7 @@ From the project root after implementation:
 ./install.sh
 ```
 
-The installer will use `uv tool install --python 3.13 .` and install the Zsh wrapper without editing shell configuration. Follow its printed PATH and `source` instructions. The Python CLI alone can be installed using the uv command above; shell navigation needs the wrapper.
+The planned installer will use `uv tool install --python 3.13 .` and install the Zsh wrapper without editing shell configuration. Follow its printed PATH and `source` instructions. The Python CLI alone can be installed using the uv command above; shell navigation needs the wrapper.
 
 Update with `./install.sh` or `uv tool install --python 3.13 --reinstall .` for the CLI alone. Remove the CLI with `uv tool uninstall worktree-manager`; remove the installed wrapper and its shell activation separately.
 
@@ -51,9 +63,14 @@ uv run wt pr 382
 uv run wt pr 382 --remote upstream
 uv run wt ls
 uv run wt ls --all
+uv run wt cd --help
 uv run wt new --help
 uv run wt pr --help
 uv run wt ls --help
+
+# After putting the development `wt` executable on PATH and sourcing shell/wt.zsh:
+wt cd
+wt cd --all
 ```
 
 If you're invoking the development CLI from a different project, point uv at this source project with `uv run --project /path/to/worktree-manager wt new feature/example`; Git discovery uses the shell's current directory.
@@ -66,11 +83,14 @@ Fetched PR commits are retained under `refs/wt/pr/<hex-encoded-remote-name>/<num
 
 `wt ls` lists the current repository from its primary checkout, any linked worktree, or a subdirectory. `wt ls --all` ignores the current directory and lists every project discovered directly under `WT_CODE_DIR`, including projects without linked worktrees and worktrees registered outside the managed directory. Listing is read-only and never consults the network. It reports branches or detached commit IDs, primary versus linked checkouts, paths, dirty state, and special `locked`, `prunable`, `missing`, or `unknown` states. `unknown` means status could not be verified and must not be treated as clean. A `clean` result only describes observable local file status: it does not mean a worktree is safe to delete or that its commits are published.
 
+`wt cd` uses `fzf` to select an accessible checkout from the current repository. From outside Git it falls back to all projects, and `wt cd --all` always uses the global inventory. The selector includes primary, managed, manual and external registered checkouts, but omits missing or unverifiable paths. Cancellation is silent and returns status 1; a missing `fzf` is an error only for this interactive command. Selector defaults that could change NUL framing are ignored only in the child `fzf` process.
+
+The external Python command reserves stdout for one selected absolute path plus a newline. It cannot change its parent process. After `shell/wt.zsh` is sourced, the public Zsh `wt` function delegates through `command wt`, validates the returned directory, and uses `builtin cd -- "$target"` without `eval`. All commands other than an actual `wt cd` selection are delegated directly, including `wt cd --help`.
+
 ### Planned commands
 
 | Command | Purpose |
 | --- | --- |
-| `wt cd --all` | Navigate interactively |
 | `wt rm` | Remove a selected linked worktree safely |
 
 ## Configuration

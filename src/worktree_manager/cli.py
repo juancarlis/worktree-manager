@@ -2,7 +2,7 @@ from pathlib import Path
 
 import click
 
-from . import git, worktrees
+from . import git, navigation, selection, worktrees
 from .settings import Settings
 
 
@@ -131,3 +131,27 @@ def list_worktrees(all_projects: bool) -> None:
     except (git.GitError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     _show_listing(repositories)
+
+
+@main.command("cd")
+@click.option(
+    "--all",
+    "all_projects",
+    is_flag=True,
+    help="Ignore the current directory and select from all discovered projects.",
+)
+def change_directory(all_projects: bool) -> None:
+    """Select a worktree and print its path for shell navigation.
+
+    The Python command cannot change its parent shell; source shell/wt.zsh to make
+    the public wt function change directory after a successful selection.
+    """
+    try:
+        path = navigation.select_path(Path.cwd(), all_projects=all_projects)
+    except (git.GitError, navigation.NavigationError, selection.SelectionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Cannot resolve worktree settings: {exc}") from exc
+    if path is None:
+        raise click.exceptions.Exit(1)
+    click.echo(str(path))
