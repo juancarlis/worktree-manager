@@ -40,17 +40,34 @@ Use `uv add <package>` or `uv add --dev <package>` for dependencies. Commit `pyp
 
 The Git inventory is separate from Click. It uses the common Git directory to identify a repository and reads registered worktrees directly from Git, including entries outside the configured worktree directory. Global discovery scans direct children of the code directory, not nested repositories.
 
-## Installation (planned)
+## Installation
 
-From the project root after implementation:
+Install from a local checkout:
 
 ```bash
 ./install.sh
 ```
 
-The planned installer will use `uv tool install --python 3.13 .` and install the Zsh wrapper without editing shell configuration. Follow its printed PATH and `source` instructions. The Python CLI alone can be installed using the uv command above; shell navigation needs the wrapper.
+The installer resolves the checkout from its own location, so it may be invoked from any working directory. It requires `uv` and Git, asks uv for its configured tool and executable directories, then runs `uv tool install --python 3.13 --reinstall <absolute-checkout-path>`. The installation is isolated and does not depend on the checkout at runtime. It does not use `sudo`, download uv, install system packages, edit dotfiles, or source shell configuration.
 
-Update with `./install.sh` or `uv tool install --python 3.13 --reinstall .` for the CLI alone. Remove the CLI with `uv tool uninstall worktree-manager`; remove the installed wrapper and its shell activation separately.
+The Zsh wrapper is copied to `${XDG_DATA_HOME:-$HOME/.local/share}/worktree-manager/wt.zsh`. At the end, the installer prints shell-safe commands for the actual uv executable directory and wrapper path. For example, using common defaults:
+
+```zsh
+export PATH="$HOME/.local/bin:$PATH"
+source "$HOME/.local/share/worktree-manager/wt.zsh"
+```
+
+Add those lines to your Zsh configuration only if you choose. Zsh is needed for `wt cd` to change the current shell; without the wrapper, the Python command can only print the selected path. `fzf` is needed only by interactive selection, so commands such as `wt new`, `wt pr`, `wt ls`, and explicit-path `wt rm` remain available without it.
+
+Run `./install.sh` again to update or repair the same version. The installer refuses unrecognized files, symlinks, directories, ambiguous uv environments, and unsafe overlaps rather than overwriting them. It replaces only a wrapper carrying the installer ownership marker, and skips copying an identical wrapper.
+
+To remove the Python tool environment and uv-managed entry point:
+
+```bash
+uv tool uninstall worktree-manager
+```
+
+That command does **not** remove the copied wrapper or any `source`/`PATH` line you added to shell configuration; remove those separately if desired. The development `uv.lock` makes project development reproducible, but it is not a promise that `uv tool install` will resolve an identical global environment.
 
 ## Usage
 

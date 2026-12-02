@@ -1,3 +1,4 @@
+# worktree-manager: managed-zsh-wrapper-v1
 # Source this file from Zsh after the external `wt` executable is on PATH.
 # `command wt` bypasses this function, so delegation cannot recurse.
 function wt() {
