@@ -43,13 +43,17 @@ The Git inventory is separate from Click. It uses the common Git directory to id
 
 ## Installation
 
-Install from a local checkout:
+### Install on a new machine
+
+Install Git and `uv` first. Clone the repository using its Git URL; it can stay private as long as your account has access.
 
 ```bash
+git clone https://github.com/YOUR-USER/worktree-manager.git
+cd worktree-manager
 ./install.sh
 ```
 
-The installer resolves the checkout from its own location, so it may be invoked from any working directory. It requires `uv` and Git, asks uv for its configured tool and executable directories, then runs `uv tool install --python 3.13 --reinstall <absolute-checkout-path>`. The installation is isolated and does not depend on the checkout at runtime. It does not use `sudo`, download uv, install system packages, edit dotfiles, or source shell configuration.
+The installer resolves the checkout from its own location, so it may be invoked from any working directory. It asks uv for its configured tool and executable directories, then runs `uv tool install --python 3.13 --reinstall <absolute-checkout-path>`. The installation is isolated and does not depend on the checkout at runtime. It does not use `sudo`, download uv, install system packages, edit dotfiles, or source shell configuration.
 
 The Zsh wrapper is copied to `${XDG_DATA_HOME:-$HOME/.local/share}/worktree-manager/wt.zsh`. At the end, the installer prints shell-safe commands for the actual uv executable directory and wrapper path. For example, using common defaults:
 
@@ -60,7 +64,35 @@ source "$HOME/.local/share/worktree-manager/wt.zsh"
 
 Add those lines to your Zsh configuration only if you choose. Zsh is needed for `wt cd` to change the current shell; without the wrapper, the Python command can only print the selected path. `fzf` is needed only by interactive selection, so commands such as `wt new`, `wt pr`, `wt ls`, and explicit-path `wt rm` remain available without it.
 
-Run `./install.sh` again to update or repair the same version. The installer refuses unrecognized files, symlinks, directories, ambiguous uv environments, and unsafe overlaps rather than overwriting them. It replaces only a wrapper carrying the installer ownership marker, and skips copying an identical wrapper.
+Verify the installation without changing any worktrees:
+
+```bash
+wt --help
+wt ls --all
+```
+
+### Update an existing installation
+
+From the local `worktree-manager` clone, one command can refresh its configured upstream and reinstall the tool and wrapper:
+
+```bash
+./install.sh --update
+```
+
+Update mode requires a clean Git checkout (including no untracked files), on a branch that tracks a configured remote branch. It fetches only that branch and fast-forwards to its fetched commit before invoking uv, without fetching tags or submodules. It stops before installation if the fetch fails, the checkout is ahead or has diverged, or Git would overwrite an ignored file. Index flags that can hide edits (`assume-unchanged` or `skip-worktree`) and Git overrides that can redirect the checkout also stop the update. It never creates merge commits, rebases, resets, stashes, switches branches, pushes, or falls back to stale source.
+
+Private repositories are supported when your normal Git credentials can access the configured upstream. If your copy of the installer predates `--update`, download the new script once before using the flag:
+
+```bash
+git pull --ff-only
+./install.sh --update
+```
+
+Plain `./install.sh` remains a local reinstall: it never fetches or pulls and installs exactly the source already present, including a source archive that is not a Git checkout. Both modes refresh the isolated CLI and managed wrapper even when the version number has not changed. If the wrapper changes, run the printed `source` line again in each open Zsh shell where you want the updated function immediately.
+
+The installer refuses unrecognized files, symlinks, directories, ambiguous uv environments, and unsafe overlaps rather than overwriting them. It replaces only a wrapper carrying the installer ownership marker, and skips copying an identical wrapper.
+
+### Uninstall
 
 To remove the Python tool environment and uv-managed entry point:
 
@@ -124,6 +156,23 @@ The external Python command reserves stdout for one selected absolute path plus 
 Before confirmation, the command prints the absolute path, branch, verified local state, and warnings based only on local tracking references. Ahead, divergent, missing-upstream and uncheckable states are called out; the command never contacts a remote and never claims publication was verified. Interactive selection and removal require a TTY, and confirmation defaults to No. A negative answer, missing TTY, failed check or cancelled selection leaves directories, registrations and refs unchanged.
 
 After confirmation, `wt rm` re-reads the scoped Git registry and rechecks identity, branch, HEAD, path, local changes, ignored files and publication warnings. If a relevant fact changed, it refuses removal. It then runs `git worktree remove -- <path>` without `--force`; Git performs the deletion and remains the final safety check. The local branch is preserved: `wt rm` never deletes branches, prunes registrations, recursively deletes directories, edits configuration or cleans refs. Concurrent changes can still occur after the final checks begin, so this reduces risk but cannot make filesystem deletion atomic with every external process.
+
+### Walkthrough: create a feature and review a PR
+
+Start in the primary checkout of a project directly under `WT_CODE_DIR`. These steps assume that the Zsh wrapper is active, `fzf` is installed, and the project's `origin` has a GitHub PR you can fetch. Replace `382` with that PR number.
+
+```zsh
+wt new feature/example           # Create a feature worktree without switching branches here.
+wt ls                            # Find the primary and linked checkouts.
+wt cd                            # Select feature/example.
+wt pr 382                        # Create a separate worktree for the PR head.
+wt cd                            # Select review/pr-382 to inspect the PR.
+wt cd                            # Select the primary checkout before removing the review.
+wt rm                            # Select review/pr-382 and confirm only if it is safe to remove.
+git branch --list review/pr-382  # The review branch still exists.
+```
+
+The feature worktree is still available. Git removes only the selected, clean review worktree, not the branch.
 
 ## Configuration
 

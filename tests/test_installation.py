@@ -34,6 +34,10 @@ def make_fake_uv(bin_dir: Path) -> Path:
         "    capture.parent.mkdir(parents=True, exist_ok=True)\n"
         "    with capture.open('ab') as stream:\n"
         "        stream.write(b'\\0'.join(os.fsencode(arg) for arg in args) + b'\\n')\n"
+        "    version_capture = os.environ.get('FAKE_UV_VERSION_CAPTURE')\n"
+        "    if version_capture:\n"
+        "        source_marker = Path(args[-1]) / 'fixture-version.txt'\n"
+        "        Path(version_capture).write_text(source_marker.read_text())\n"
         "    status = int(os.environ.get('FAKE_UV_INSTALL_STATUS', '0'))\n"
         "    if status:\n"
         "        print('synthetic uv install failure', file=sys.stderr)\n"
@@ -89,18 +93,72 @@ def base_env(tmp_path: Path) -> tuple[dict[str, str], Path, Path, Path]:
 
 
 def run_installer(
-    tmp_path: Path, env: dict[str, str], *, installer: Path = INSTALLER
+    tmp_path: Path,
+    env: dict[str, str],
+    *args: str,
+    installer: Path = INSTALLER,
 ) -> subprocess.CompletedProcess[str]:
     outside = tmp_path / "unrelated caller directory"
     outside.mkdir(exist_ok=True)
     return subprocess.run(
-        [str(installer)],
+        [str(installer), *args],
         cwd=outside,
         env=env,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+def make_update_checkout(tmp_path: Path) -> tuple[Path, Path, Path]:
+    seed = tmp_path / "seed source with spaces"
+    seed.mkdir()
+    git(seed, "init", "-b", "main")
+    git(seed, "config", "user.name", "Installer Test")
+    git(seed, "config", "user.email", "installer@example.invalid")
+    shutil.copy2(INSTALLER, seed / "install.sh")
+    wrapper_dir = seed / "shell"
+    wrapper_dir.mkdir()
+    shutil.copy2(WRAPPER, wrapper_dir / "wt.zsh")
+    (seed / "fixture-version.txt").write_text("version 1\n")
+    git(seed, "add", "install.sh", "shell/wt.zsh", "fixture-version.txt")
+    git(seed, "commit", "-m", "fixture version 1")
+
+    origin = tmp_path / "stable upstream mirror.git"
+    git(tmp_path, "clone", "--mirror", str(seed), str(origin))
+    checkout = tmp_path / "installed checkout with spaces"
+    git(tmp_path, "clone", str(origin), str(checkout))
+    git(checkout, "config", "user.name", "Installer Test")
+    git(checkout, "config", "user.email", "installer@example.invalid")
+    return seed, origin, checkout
+
+
+def advance_update_upstream(seed: Path, origin: Path) -> str:
+    (seed / "fixture-version.txt").write_text("version 2\n")
+    with (seed / "shell" / "wt.zsh").open("a") as stream:
+        stream.write("# fixture version 2\n")
+    git(seed, "add", "fixture-version.txt", "shell/wt.zsh")
+    git(seed, "commit", "-m", "fixture version 2")
+    git(
+        origin,
+        "fetch",
+        "--no-tags",
+        str(seed),
+        "refs/heads/main:refs/heads/main",
+    )
+    return git(seed, "rev-parse", "HEAD").stdout.strip()
 
 
 def captured_calls(path: Path) -> list[list[str]]:
@@ -395,3 +453,255 @@ def test_uv_failure_status_is_preserved_and_wrapper_is_not_created(
     assert result.returncode == 37
     assert "synthetic uv install failure" in result.stderr
     assert not wrapper.exists()
+
+
+def test_update_fast_forwards_then_installs_updated_source_and_wrapper(
+    tmp_path: Path,
+) -> None:
+    seed, origin, checkout = make_update_checkout(tmp_path)
+    expected_head = advance_update_upstream(seed, origin)
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+    version_capture = tmp_path / "installed source version"
+    env["FAKE_UV_VERSION_CAPTURE"] = str(version_capture)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    wrapper = Path(env["XDG_DATA_HOME"]) / "worktree-manager" / "wt.zsh"
+    assert result.returncode == 0, result.stderr
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == expected_head
+    assert git(checkout, "rev-parse", "@{upstream}").stdout.strip() == expected_head
+    assert version_capture.read_text() == "version 2\n"
+    assert captured_calls(capture)[0][-1] == str(checkout)
+    assert wrapper.read_bytes() == (checkout / "shell" / "wt.zsh").read_bytes()
+    assert "fixture version 2" in wrapper.read_text()
+
+
+def test_update_when_already_at_upstream_installs_current_source(
+    tmp_path: Path,
+) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+    version_capture = tmp_path / "installed source version"
+    env.update(
+        {
+            "FAKE_UV_VERSION_CAPTURE": str(version_capture),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 0, result.stderr
+    assert version_capture.read_text() == "version 1\n"
+    assert captured_calls(capture)[0][-1] == str(checkout)
+
+
+def test_plain_install_does_not_fetch_or_update_checkout(tmp_path: Path) -> None:
+    seed, origin, checkout = make_update_checkout(tmp_path)
+    advance_update_upstream(seed, origin)
+    original_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+    version_capture = tmp_path / "installed source version"
+    env["FAKE_UV_VERSION_CAPTURE"] = str(version_capture)
+
+    result = run_installer(tmp_path, env, installer=checkout / "install.sh")
+
+    assert result.returncode == 0, result.stderr
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == original_head
+    assert version_capture.read_text() == "version 1\n"
+    assert captured_calls(capture)[0][-1] == str(checkout)
+
+
+@pytest.mark.parametrize("dirty_kind", ["tracked", "untracked"])
+def test_update_refuses_dirty_checkout_including_untracked_files(
+    tmp_path: Path, dirty_kind: str
+) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    if dirty_kind == "tracked":
+        (checkout / "fixture-version.txt").write_text("locally changed\n")
+    else:
+        (checkout / "untracked local file").write_text("keep me\n")
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "clean" in result.stderr.lower()
+    assert not capture.exists()
+
+
+def test_update_preserves_an_ignored_file_that_the_upstream_would_overwrite(
+    tmp_path: Path,
+) -> None:
+    seed, origin, checkout = make_update_checkout(tmp_path)
+    original_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    with (checkout / ".git/info/exclude").open("a") as stream:
+        stream.write("\nlocal-settings\n")
+    protected = checkout / "local-settings"
+    protected.write_text("local configuration\n")
+    assert git(checkout, "status", "--porcelain=v1").stdout == ""
+    (seed / "local-settings").write_text("new upstream defaults\n")
+    git(seed, "add", "local-settings")
+    advance_update_upstream(seed, origin)
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "nothing was installed" in result.stderr
+    assert protected.read_text() == "local configuration\n"
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == original_head
+    assert not capture.exists()
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_update_refuses_index_flags_that_hide_local_edits(
+    tmp_path: Path, flag: str
+) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    protected = checkout / "fixture-version.txt"
+    git(checkout, "update-index", flag, protected.name)
+    protected.write_text("a hidden local edit\n")
+    assert git(checkout, "status", "--porcelain=v1").stdout == ""
+    original_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "assume-unchanged or skip-worktree" in result.stderr
+    assert protected.read_text() == "a hidden local edit\n"
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == original_head
+    assert not capture.exists()
+
+
+def test_update_refuses_locally_ahead_checkout_without_installing(
+    tmp_path: Path,
+) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    (checkout / "local-only.txt").write_text("local commit\n")
+    git(checkout, "add", "local-only.txt")
+    git(checkout, "commit", "-m", "local ahead commit")
+    local_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "upstream" in result.stderr.lower()
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == local_head
+    assert not capture.exists()
+
+
+def test_update_refuses_diverged_checkout_without_installing(tmp_path: Path) -> None:
+    seed, origin, checkout = make_update_checkout(tmp_path)
+    advance_update_upstream(seed, origin)
+    (checkout / "local-only.txt").write_text("local commit\n")
+    git(checkout, "add", "local-only.txt")
+    git(checkout, "commit", "-m", "diverging local commit")
+    local_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode != 0
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == local_head
+    assert not capture.exists()
+
+
+@pytest.mark.parametrize("checkout_state", ["detached", "no-upstream"])
+def test_update_requires_attached_branch_with_upstream(
+    tmp_path: Path, checkout_state: str
+) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    if checkout_state == "detached":
+        git(checkout, "checkout", "--detach")
+        expected = "attached"
+    else:
+        git(checkout, "branch", "--unset-upstream")
+        expected = "upstream"
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert expected in result.stderr.lower()
+    assert not capture.exists()
+
+
+def test_update_access_failure_stops_before_uv_install(tmp_path: Path) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    git(checkout, "remote", "set-url", "origin", str(tmp_path / "missing upstream.git"))
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode != 0
+    assert not capture.exists()
+
+
+def test_update_requires_installer_source_to_be_exact_git_root(tmp_path: Path) -> None:
+    parent = tmp_path / "parent repository"
+    nested = parent / "nested installer source"
+    (nested / "shell").mkdir(parents=True)
+    shutil.copy2(INSTALLER, nested / "install.sh")
+    shutil.copy2(WRAPPER, nested / "shell" / "wt.zsh")
+    git(parent, "init", "-b", "main")
+    git(parent, "config", "user.name", "Installer Test")
+    git(parent, "config", "user.email", "installer@example.invalid")
+    git(parent, "add", ".")
+    git(parent, "commit", "-m", "nested installer")
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    result = run_installer(tmp_path, env, "--update", installer=nested / "install.sh")
+
+    assert result.returncode == 1
+    assert "root" in result.stderr.lower()
+    assert not capture.exists()
+
+
+def test_update_rejects_git_context_override_before_install(tmp_path: Path) -> None:
+    _seed, _origin, checkout = make_update_checkout(tmp_path)
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+    env["GIT_INDEX_FILE"] = str(tmp_path / "redirected index")
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "GIT_INDEX_FILE" in result.stderr
+    assert not capture.exists()
+
+
+def test_update_preflights_wrapper_conflict_before_fast_forward(tmp_path: Path) -> None:
+    seed, origin, checkout = make_update_checkout(tmp_path)
+    advance_update_upstream(seed, origin)
+    original_head = git(checkout, "rev-parse", "HEAD").stdout.strip()
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+    wrapper = Path(env["XDG_DATA_HOME"]) / "worktree-manager" / "wt.zsh"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_text("foreign wrapper\n")
+
+    result = run_installer(tmp_path, env, "--update", installer=checkout / "install.sh")
+
+    assert result.returncode == 1
+    assert "wrapper" in result.stderr.lower()
+    assert git(checkout, "rev-parse", "HEAD").stdout.strip() == original_head
+    assert wrapper.read_text() == "foreign wrapper\n"
+    assert not capture.exists()
+
+
+def test_help_and_invalid_arguments_exit_before_side_effects(tmp_path: Path) -> None:
+    env, _tool_dir, _bin_dir, capture = base_env(tmp_path)
+
+    help_result = run_installer(tmp_path, env, "--help")
+    invalid_result = run_installer(tmp_path, env, "--not-an-option")
+
+    assert help_result.returncode == 0
+    assert "Usage:" in help_result.stdout
+    assert help_result.stderr == ""
+    assert invalid_result.returncode == 2
+    assert "--not-an-option" in invalid_result.stderr
+    assert "Usage:" in invalid_result.stderr
+    assert not capture.exists()
+    assert not Path(env["XDG_DATA_HOME"]).exists()

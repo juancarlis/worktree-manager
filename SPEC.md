@@ -310,7 +310,14 @@ Además, probar rechazo de nombres inválidos, deduplicación por identidad Git,
 5. Mantener el alcance del MVP. No agregar integración Herdr, GitHub API, telemetría ni dependencias de runtime adicionales a Click sin justificación y aprobación.
 6. Entregar código, documentación, evidencia de pruebas y limitaciones. No instalar en el entorno real, publicar a GitHub ni modificar dotfiles sin autorización explícita.
 
-## 13. Evolución futura (no implementar en MVP)
+## 13. Evolución del proyecto
+
+### Integración opcional con Herdr (implementada fuera del alcance original del MVP)
+
+- `wt ls --herdr` muestra si cada worktree está abierto, disponible o en estado desconocido en la sesión actual de Herdr. Se puede combinar con `--all`.
+- `wt herdr open [--all]` permite elegir un worktree vinculado disponible y abrirlo como workspace de Herdr, sin crear otro checkout de Git.
+
+### Pendientes fuera del MVP
 
 - `wt status`: commits ahead/behind, estado de publicación y metadatos de PR.
 - `wt clean`: detectar candidatos a eliminar sin borrado automático; no confundir squash merges con trabajo pendiente.
@@ -318,9 +325,6 @@ Además, probar rechazo de nombres inválidos, deduplicación por identidad Git,
 - `wt move`: migrar worktrees existentes mediante Git.
 - `wt prune`: inspección de registros obsoletos con dry-run.
 - Soporte de URL de PR y selección explícita de proyecto desde fuera de un repositorio.
-- Integración opcional con Herdr:
-  - Mostrar qué worktrees registrados están abiertos como workspaces de Herdr.
-  - Listar los worktrees disponibles para abrir en Herdr y permitir abrir el seleccionado como workspace desde `wt`.
 - Completado de comandos para Zsh.
 
 Principio rector: los worktrees son descartables; el trabajo del usuario no.
