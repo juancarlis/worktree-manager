@@ -3,7 +3,7 @@ from pathlib import Path
 
 import click
 
-from . import git, navigation, removal, selection, worktrees
+from . import git, herdr, navigation, removal, selection, worktrees
 from .settings import Settings
 
 
@@ -77,11 +77,15 @@ def pr(number: int, remote: str) -> None:
     click.echo(f"Path: {result.path}")
 
 
-def _show_listing(repositories: tuple[worktrees.ListedRepository, ...]) -> None:
+def _show_listing(
+    repositories: tuple[worktrees.ListedRepository, ...],
+    herdr_states: dict[tuple[Path, Path], str] | None = None,
+) -> None:
     linked_count = 0
     dirty_count = 0
     for listed_repo in repositories:
-        click.echo(f"project={listed_repo.repository.name}")
+        repo = listed_repo.repository
+        click.echo(f"project={repo.name}")
         for listed in listed_repo.worktrees:
             tree = listed.worktree
             status = [listed.status.state]
@@ -99,14 +103,38 @@ def _show_listing(repositories: tuple[worktrees.ListedRepository, ...]) -> None:
                 else f"detached={tree.head}"
             )
             checkout = "primary" if tree.primary else "linked"
+            herdr_status = ""
+            if herdr_states is not None:
+                herdr_status = f" | herdr={herdr_states.get((repo.common_dir, tree.path), 'unknown')}"
             click.echo(
                 f"  {reference} | checkout={checkout} | "
-                f"status={','.join(status)} | path={tree.path}"
+                f"status={','.join(status)}{herdr_status} | path={tree.path}"
             )
     click.echo(
         f"{len(repositories)} repositories | {linked_count} linked worktrees | "
         f"{dirty_count} dirty"
     )
+
+
+def _herdr_listing_states(
+    repositories: tuple[worktrees.ListedRepository, ...],
+) -> dict[tuple[Path, Path], str]:
+    states: dict[tuple[Path, Path], str] = {}
+    for listed_repo in repositories:
+        repo = listed_repo.repository
+        try:
+            inventory = herdr.inventory(repo)
+        except herdr.HerdrError as exc:
+            click.echo(
+                f"Herdr status unavailable for project={repo.name}: {exc}", err=True
+            )
+            continue
+        for listed in listed_repo.worktrees:
+            tree = listed.worktree
+            path = navigation._validated_path(repo, tree)
+            if path is not None:
+                states[(repo.common_dir, tree.path)] = inventory.get(path, "unknown")
+    return states
 
 
 @main.command("ls")
@@ -116,7 +144,13 @@ def _show_listing(repositories: tuple[worktrees.ListedRepository, ...]) -> None:
     is_flag=True,
     help="Ignore the current directory and list all discovered projects.",
 )
-def list_worktrees(all_projects: bool) -> None:
+@click.option(
+    "--herdr",
+    "show_herdr",
+    is_flag=True,
+    help="Show open, available, or unknown state from the current Herdr session.",
+)
+def list_worktrees(all_projects: bool, show_herdr: bool) -> None:
     """List worktrees for the current or all discovered repositories."""
     try:
         if all_projects:
@@ -131,7 +165,33 @@ def list_worktrees(all_projects: bool) -> None:
             repositories = worktrees.inspect_current(Path.cwd())
     except (git.GitError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
-    _show_listing(repositories)
+    states = _herdr_listing_states(repositories) if show_herdr else None
+    _show_listing(repositories, states)
+
+
+@main.group("herdr")
+def herdr_commands() -> None:
+    """Integrate registered worktrees with the current Herdr session."""
+
+
+@herdr_commands.command("open")
+@click.option(
+    "--all",
+    "all_projects",
+    is_flag=True,
+    help="Ignore the current directory and select from all discovered projects.",
+)
+def open_in_herdr(all_projects: bool) -> None:
+    """Select an available linked worktree and open it in Herdr."""
+    try:
+        path = herdr.select_and_open(Path.cwd(), all_projects=all_projects)
+    except (git.GitError, herdr.HerdrError, selection.SelectionError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Cannot resolve worktree settings: {exc}") from exc
+    if path is None:
+        raise click.exceptions.Exit(1)
+    click.echo(f"Opened Herdr worktree: {path}")
 
 
 @main.command("cd")

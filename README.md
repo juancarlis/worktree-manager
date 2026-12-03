@@ -2,13 +2,14 @@
 
 `wt` is a command-line tool in development for managing Git worktrees across local projects. The goal is to keep primary checkouts stable and use separate checkouts for features and pull request reviews.
 
-**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, `wt ls [--all]` lists registered worktrees and their local status, `wt cd [--all]` selects a checkout for shell navigation, and `wt rm [<path>] [--all]` safely removes a linked worktree while preserving its branch. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
+**Available now:** `wt new` creates a worktree for a new or existing local branch, `wt pr` creates a worktree for a GitHub pull request head, `wt ls [--all] [--herdr]` lists registered worktrees and optional Herdr session state, `wt herdr open [--all]` selects an available linked checkout to open in Herdr, `wt cd [--all]` selects a checkout for shell navigation, and `wt rm [<path>] [--all]` safely removes a linked worktree while preserving its branch. Use `wt --help` or `wt help` to see available commands. See [SPEC.md](SPEC.md) for the MVP contract and acceptance criteria.
 
 ## Requirements
 
 - Python 3.13+ (managed by uv; development baseline: 3.13)
 - uv, Git 2.43+, Zsh (for shell navigation)
 - fzf for interactive selection only
+- Herdr 0.9.3+ only for the opt-in Herdr listing and open commands
 - Click for CLI parsing; pytest and Ruff for development
 
 ## Development
@@ -80,12 +81,17 @@ uv run wt pr 382
 uv run wt pr 382 --remote upstream
 uv run wt ls
 uv run wt ls --all
+uv run wt ls --herdr
+uv run wt ls --all --herdr
+uv run wt herdr open
+uv run wt herdr open --all
 uv run wt rm /absolute/path/to/a/linked-worktree
 uv run wt rm --all
 uv run wt cd --help
 uv run wt new --help
 uv run wt pr --help
 uv run wt ls --help
+uv run wt herdr open --help
 uv run wt rm --help
 
 # After putting the development `wt` executable on PATH and sourcing shell/wt.zsh:
@@ -101,9 +107,15 @@ If you're invoking the development CLI from a different project, point uv at thi
 
 Fetched PR commits are retained under `refs/wt/pr/<hex-encoded-remote-name>/<number>`. Encoding the complete remote name keeps namespaces distinct without placing remote-name punctuation in a ref path. A successful retry replaces that private ref; failed fetches are never satisfied from an older value. These private refs share the repository and remain until removed manually or by a future lifecycle command.
 
-`wt ls` lists the current repository from its primary checkout, any linked worktree, or a subdirectory. `wt ls --all` ignores the current directory and lists every project discovered directly under `WT_CODE_DIR`, including projects without linked worktrees and worktrees registered outside the managed directory. Listing is read-only and never consults the network. It reports branches or detached commit IDs, primary versus linked checkouts, paths, dirty state, and special `locked`, `prunable`, `missing`, or `unknown` states. `unknown` means status could not be verified and must not be treated as clean. A `clean` result only describes observable local file status: it does not mean a worktree is safe to delete or that its commits are published.
+`wt ls` lists the current repository from its primary checkout, any linked worktree, or a subdirectory. `wt ls --all` ignores the current directory and lists every project discovered directly under `WT_CODE_DIR`, including projects without linked worktrees and worktrees registered outside the managed directory. Regular listing is read-only, never invokes Herdr and never consults the network. It reports branches or detached commit IDs, primary versus linked checkouts, paths, dirty state, and special `locked`, `prunable`, `missing`, or `unknown` states. `unknown` means status could not be verified and must not be treated as clean. A `clean` result only describes observable local file status: it does not mean a worktree is safe to delete or that its commits are published.
 
-`wt cd` uses `fzf` to select an accessible checkout from the current repository. From outside Git it falls back to all projects, and `wt cd --all` always uses the global inventory. The selector includes primary, managed, manual and external registered checkouts, but omits missing or unverifiable paths. Cancellation is silent and returns status 1; a missing `fzf` is an error only for this interactive command. Selector defaults that could change NUL framing are ignored only in the child `fzf` process.
+`wt ls --herdr` adds `herdr=open`, `herdr=available`, or `herdr=unknown` for each accessible Git-registered checkout, including the primary checkout. It calls `herdr worktree list --cwd <primary>` once per listed Git repository and inherits the caller's current Herdr context. `open` means Herdr reported a nonempty workspace ID; `available` means Herdr registered the exact canonical path with no open workspace; `unknown` is fail-closed and covers omitted paths, inaccessible checkouts, a missing or unresponsive Herdr executable, failed commands, invalid JSON, malformed IDs or paths, and contradictory duplicate records. A Herdr failure leaves the Git listing useful and emits one diagnostic per affected repository on stderr. This integration was tested against Herdr 0.9.3.
+
+`wt herdr open` uses `fzf` to select only an accessible linked worktree that the current Herdr session reports as available. It uses the same current-repository, outside-directory fallback and `--all` discovery scope as `wt cd`; primary checkouts can appear in `wt ls --herdr` but are not offered for this command. After selection, `wt` re-reads the scoped Git registry, revalidates the exact canonical checkout path and asks Herdr for fresh availability before running `herdr worktree open --cwd <primary> --path <exact-path>`. Cancellation, an open-state transition, unknown state, path replacement, selector failure or backend failure exits without requesting an open. A confirmation is printed only after Herdr exits successfully.
+
+The Herdr commands do not create, remove or modify Git worktrees, branches, refs or indexes, and they do not infer identity from branch names, labels or subprocess working-directory output. They do not pass session, remote-machine or trust overrides to Herdr. Another caller can still race after the final availability check, so Herdr remains the authority for the actual open operation.
+
+`wt cd` uses `fzf` to select an accessible checkout from the current repository. From outside Git it falls back to all projects, and `wt cd --all` always uses the global inventory. The selector includes primary, managed, manual and external registered checkouts, but omits missing or unverifiable paths. Cancellation is silent and returns status 1; a missing `fzf` is an error for interactive commands such as `wt cd` and `wt herdr open`, not for regular listing or creation. Selector defaults that could change NUL framing are ignored only in the child `fzf` process.
 
 The external Python command reserves stdout for one selected absolute path plus a newline. It cannot change its parent process. After `shell/wt.zsh` is sourced, the public Zsh `wt` function delegates through `command wt`, validates the returned directory, and uses `builtin cd -- "$target"` without `eval`. All commands other than an actual `wt cd` selection are delegated directly, including `wt cd --help`.
 

@@ -22,6 +22,10 @@ def test_help_aliases(args: list[str]) -> None:
         "Remove a linked worktree after safety checks and confirmation."
         in result.stdout
     )
+    assert (
+        "Integrate registered worktrees with the current Herdr session."
+        in result.stdout
+    )
     assert result.stderr == ""
 
 
@@ -43,7 +47,7 @@ def test_pr_help_documents_remote() -> None:
     assert result.stderr == ""
 
 
-def test_ls_help_documents_global_scope() -> None:
+def test_ls_help_documents_global_scope_and_optional_herdr_status() -> None:
     result = CliRunner().invoke(main, ["ls", "--help"])
     assert result.exit_code == 0
     assert result.stdout == (
@@ -52,7 +56,24 @@ def test_ls_help_documents_global_scope() -> None:
         "  List worktrees for the current or all discovered repositories.\n"
         "\n"
         "Options:\n"
-        "  --all   Ignore the current directory and list all discovered projects.\n"
+        "  --all    Ignore the current directory and list all discovered projects.\n"
+        "  --herdr  Show open, available, or unknown state from the current Herdr\n"
+        "           session.\n"
+        "  --help   Show this message and exit.\n"
+    )
+    assert result.stderr == ""
+
+
+def test_herdr_open_help_documents_linked_scope_and_global_selection() -> None:
+    result = CliRunner().invoke(main, ["herdr", "open", "--help"])
+    assert result.exit_code == 0
+    assert result.stdout == (
+        "Usage: wt herdr open [OPTIONS]\n"
+        "\n"
+        "  Select an available linked worktree and open it in Herdr.\n"
+        "\n"
+        "Options:\n"
+        "  --all   Ignore the current directory and select from all discovered projects.\n"
         "  --help  Show this message and exit.\n"
     )
     assert result.stderr == ""

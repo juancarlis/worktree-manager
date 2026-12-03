@@ -318,6 +318,9 @@ Además, probar rechazo de nombres inválidos, deduplicación por identidad Git,
 - `wt move`: migrar worktrees existentes mediante Git.
 - `wt prune`: inspección de registros obsoletos con dry-run.
 - Soporte de URL de PR y selección explícita de proyecto desde fuera de un repositorio.
-- Integración opcional con Herdr y completado de comandos para Zsh.
+- Integración opcional con Herdr:
+  - Mostrar qué worktrees registrados están abiertos como workspaces de Herdr.
+  - Listar los worktrees disponibles para abrir en Herdr y permitir abrir el seleccionado como workspace desde `wt`.
+- Completado de comandos para Zsh.
 
 Principio rector: los worktrees son descartables; el trabajo del usuario no.
