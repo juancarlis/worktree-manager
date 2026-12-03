@@ -6,9 +6,11 @@
 
 ## Requirements
 
-- Python 3.13+ (managed by uv; development baseline: 3.13)
-- uv, Git 2.43+, Zsh (for shell navigation)
-- fzf for interactive selection only
+- Bash, Git 2.43+, and [uv](https://docs.astral.sh/uv/) for installation
+- `curl` only for the remote installation command shown below
+- Python 3.13+ (installed or selected by uv; development baseline: 3.13)
+- Zsh only for shell navigation with `wt cd`
+- fzf only for interactive selection
 - Herdr 0.9.3+ only for the opt-in Herdr listing and open commands
 - Click for CLI parsing; pytest and Ruff for development
 
@@ -43,17 +45,23 @@ The Git inventory is separate from Click. It uses the common Git directory to id
 
 ## Installation
 
-### Install on a new machine
+### Remote installation
 
-Install Git and `uv` first. Clone the repository using its Git URL; it can stay private as long as your account has access.
+Install Git and `uv` first, then run:
 
 ```bash
-git clone https://github.com/YOUR-USER/worktree-manager.git
-cd worktree-manager
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/juancarlis/worktree-manager/main/bootstrap.sh | bash
 ```
 
-The installer resolves the checkout from its own location, so it may be invoked from any working directory. It asks uv for its configured tool and executable directories, then runs `uv tool install --python 3.13 --reinstall <absolute-checkout-path>`. The installation is isolated and does not depend on the checkout at runtime. It does not use `sudo`, download uv, install system packages, edit dotfiles, or source shell configuration.
+The bootstrap fetches the exact `refs/heads/main` reference from the canonical GitHub repository into a temporary directory, checks out that commit, and runs the repository's existing `install.sh` without arguments. The bootstrap cleans up the temporary checkout on exit, including after an error or a catchable interruption. The installer continues to use `uv`; neither script uses `sudo`, installs system packages, edits dotfiles, or sources shell configuration.
+
+Run the same command again to update or reinstall from the current `main`. To install the commit currently named by a specific tag instead, pass a tag name through Bash (replace the example version with a real published tag):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/juancarlis/worktree-manager/main/bootstrap.sh | bash -s -- --tag vX.Y.Z
+```
+
+`--tag` fetches only the exact `refs/tags/NAME` reference and fails if it does not exist; it does not fall back to a branch with the same name. A Git tag can be moved by a repository maintainer, and the bootstrap does not claim that tags are immutable or verify tag signatures.
 
 The Zsh wrapper is copied to `${XDG_DATA_HOME:-$HOME/.local/share}/worktree-manager/wt.zsh`. At the end, the installer prints shell-safe commands for the actual uv executable directory and wrapper path. For example, using common defaults:
 
@@ -71,22 +79,46 @@ wt --help
 wt ls --all
 ```
 
-### Update an existing installation
+### Inspect before running
 
-From the local `worktree-manager` clone, one command can refresh its configured upstream and reinstall the tool and wrapper:
+To inspect the bootstrap before executing it, download it to a file first:
+
+```bash
+curl -fsSLo bootstrap.sh https://raw.githubusercontent.com/juancarlis/worktree-manager/main/bootstrap.sh
+less bootstrap.sh
+bash -n bootstrap.sh
+bash bootstrap.sh
+```
+
+`bash -n` checks shell syntax only; it does not establish that a script is safe. The bootstrap also downloads and delegates to `install.sh`, so inspect both scripts before installation by cloning the repository:
+
+```bash
+git clone https://github.com/juancarlis/worktree-manager.git
+cd worktree-manager
+less bootstrap.sh install.sh
+bash -n bootstrap.sh && bash -n install.sh
+./install.sh
+```
+
+### Local installation and updates
+
+The existing local installation mechanism remains supported. A plain local install or reinstall uses exactly the checked-out source and does not fetch:
+
+```bash
+git clone https://github.com/juancarlis/worktree-manager.git
+cd worktree-manager
+./install.sh
+```
+
+The installer resolves the checkout from its own location, so it may be invoked from any working directory. It asks uv for its configured tool and executable directories, then runs `uv tool install --python 3.13 --reinstall <absolute-checkout-path>`. The installation is isolated and does not depend on the checkout at runtime.
+
+From a local clone, update the configured upstream and reinstall the tool and wrapper with:
 
 ```bash
 ./install.sh --update
 ```
 
 Update mode requires a clean Git checkout (including no untracked files), on a branch that tracks a configured remote branch. It fetches only that branch and fast-forwards to its fetched commit before invoking uv, without fetching tags or submodules. It stops before installation if the fetch fails, the checkout is ahead or has diverged, or Git would overwrite an ignored file. Index flags that can hide edits (`assume-unchanged` or `skip-worktree`) and Git overrides that can redirect the checkout also stop the update. It never creates merge commits, rebases, resets, stashes, switches branches, pushes, or falls back to stale source.
-
-Private repositories are supported when your normal Git credentials can access the configured upstream. If your copy of the installer predates `--update`, download the new script once before using the flag:
-
-```bash
-git pull --ff-only
-./install.sh --update
-```
 
 Plain `./install.sh` remains a local reinstall: it never fetches or pulls and installs exactly the source already present, including a source archive that is not a Git checkout. Both modes refresh the isolated CLI and managed wrapper even when the version number has not changed. If the wrapper changes, run the printed `source` line again in each open Zsh shell where you want the updated function immediately.
 
@@ -100,7 +132,7 @@ To remove the Python tool environment and uv-managed entry point:
 uv tool uninstall worktree-manager
 ```
 
-That command does **not** remove the copied wrapper or any `source`/`PATH` line you added to shell configuration; remove those separately if desired. The development `uv.lock` makes project development reproducible, but it is not a promise that `uv tool install` will resolve an identical global environment.
+That command does **not** remove the copied wrapper or any `source`/`PATH` line you added to shell configuration; remove those separately if desired. By default, the wrapper remains at `${XDG_DATA_HOME:-$HOME/.local/share}/worktree-manager/wt.zsh`; remove it manually if no other installation needs it. The development `uv.lock` makes project development reproducible, but it is not a promise that `uv tool install` will resolve an identical global environment.
 
 ## Usage
 
@@ -183,3 +215,7 @@ Managed creation requires the primary checkout to be a direct child of `WT_CODE_
 New branches default to the primary checkout's upstream, even when `wt new` runs from a linked worktree. Without an upstream, the primary branch is used locally. If the primary checkout is detached, pass an explicit `--base <ref>`. Local branches, tags and commit IDs are resolved locally. A remote base fetches the selected branch before use; if that fetch fails, the command does not use a stale tracking ref. Remote bases use the standard `refs/remotes/` tracking namespace.
 
 Removal preserves branches and refuses unsafe operations as described above. Worktrees share Git objects, refs, configuration and stash; external services, ports and caches are not automatically isolated. Tests must use temporary repositories rather than real work projects.
+
+## License
+
+Worktree Manager is available under the [MIT License](LICENSE).

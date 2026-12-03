@@ -249,6 +249,12 @@ El instalador debe respetar el directorio de ejecutables configurado por uv (`uv
 
 Comprobar dependencias y mostrar instrucciones de activación, incluyendo PATH y una línea `source` para Zsh. Si falta `fzf`, los comandos no interactivos deben seguir funcionando. Documentar actualización y desinstalación; no sobrescribir archivos ajenos ni borrar configuraciones del usuario.
 
+### Instalación remota
+
+`bootstrap.sh` permite instalar o actualizar sin conservar un clon local. Descarga en un directorio temporal el commit de `main` o el tag exacto indicado con `--tag <nombre>` y delega en ese `install.sh`, que sigue usando uv. Si el tag no existe, no se debe usar una rama del mismo nombre. El bootstrap limpia su directorio al salir, incluso si falla la descarga o la instalación, sin modificar dotfiles ni utilizar sudo.
+
+El flujo local se mantiene: `./install.sh` instala el checkout actual y `./install.sh --update` lo actualiza antes de reinstalar. El [README](README.md#installation) incluye los comandos y una alternativa para inspeccionar los scripts antes de ejecutarlos.
+
 ## 9. Seguridad y no objetivos
 
 - No modificar el checkout principal ni sus archivos durante operaciones sobre worktrees vinculados.

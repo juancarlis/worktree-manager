@@ -3,6 +3,8 @@ name = "worktree-manager"
 version = "0.1.0"
 description = "Manage Git worktrees across local projects."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = ["click>=8.2,<9"]
 
